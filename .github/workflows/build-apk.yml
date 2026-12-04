@@ -875,6 +875,118 @@ jobs:
               call.resolve(o);
             }
 
+            private String rf(String cls, String m, Class<?>[] sig, Object[] args) {
+              try { return String.valueOf(refl(cls, m, sig, args)); } catch (Throwable t) { return null; }
+            }
+
+            @PluginMethod
+            public void awConfig(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("AwScan", "config", new Class<?>[] { Context.class, String.class }, new Object[] { getContext(), call.getString("json", "{}") });
+              o.put("ok", "ok".equals(r));
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void awRaw(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("AwScan", "raw", new Class<?>[] { Context.class, boolean.class }, new Object[] { getContext(), Boolean.TRUE.equals(call.getBoolean("clear", false)) });
+              o.put("raw", r == null ? "{}" : r);
+              String st = rf("AwScan", "status", new Class<?>[] { Context.class }, new Object[] { getContext() });
+              o.put("status", st == null ? "{}" : st);
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void allFilesPerm(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("FileKit", "perm", new Class<?>[] { Context.class }, new Object[] { getContext() });
+              boolean ok = "true".equals(r);
+              if (!ok && Boolean.TRUE.equals(call.getBoolean("ask", false))) {
+                rf("FileKit", "ask", new Class<?>[] { Context.class }, new Object[] { getContext() });
+                o.put("asked", true);
+              }
+              o.put("ok", ok);
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void recentDocs(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("FileKit", "recent", new Class<?>[] { Context.class, int.class, int.class }, new Object[] { getContext(), call.getInt("hours", 72), call.getInt("limit", 40) });
+              o.put("list", r == null ? "[]" : r);
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void readFile(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("FileKit", "read", new Class<?>[] { Context.class, String.class, int.class }, new Object[] { getContext(), call.getString("path", ""), call.getInt("max", 6000) });
+              o.put("res", r == null ? "{}" : r);
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void saveFile(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("FileKit", "save", new Class<?>[] { Context.class, String.class, String.class, String.class }, new Object[] { getContext(), call.getString("name", "aura.bin"), call.getString("b64", ""), call.getString("mime", "application/octet-stream") });
+              o.put("res", r == null ? "{}" : r);
+              call.resolve(o);
+            }
+
+
+            @PluginMethod
+            public void saveBegin(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("FileKit", "saveBegin", new Class<?>[] { Context.class, String.class, String.class }, new Object[] { getContext(), call.getString("name", "aura.bin"), call.getString("mime", "application/octet-stream") });
+              o.put("res", r == null ? "{}" : r);
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void saveAppend(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("FileKit", "saveAppend", new Class<?>[] { Context.class, String.class, String.class }, new Object[] { getContext(), call.getString("uri", ""), call.getString("b64", "") });
+              o.put("res", r == null ? "err" : r);
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void saveEnd(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("FileKit", "saveEnd", new Class<?>[] { Context.class, String.class }, new Object[] { getContext(), call.getString("uri", "") });
+              o.put("res", r == null ? "err" : r);
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void viewFile(PluginCall call) {
+              rf("FileKit", "view", new Class<?>[] { Context.class, String.class, String.class, boolean.class }, new Object[] { getContext(), call.getString("uri", ""), call.getString("mime", "*/*"), Boolean.TRUE.equals(call.getBoolean("share", false)) });
+              call.resolve(new JSObject());
+            }
+
+            @PluginMethod
+            public void oauthStart(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("OAuthKit", "start", new Class<?>[] { Context.class }, new Object[] { getContext() });
+              o.put("port", r == null ? "" : r);
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void oauthPoll(PluginCall call) {
+              JSObject o = new JSObject();
+              String r = rf("OAuthKit", "poll", new Class<?>[] {}, new Object[] {});
+              o.put("res", r == null ? "" : r);
+              call.resolve(o);
+            }
+
+            @PluginMethod
+            public void openUrl(PluginCall call) {
+              rf("OAuthKit", "open", new Class<?>[] { Context.class, String.class }, new Object[] { getContext(), call.getString("url", "") });
+              call.resolve(new JSObject());
+            }
+
             @PluginMethod
             public void toFront(PluginCall call) {
               try {
@@ -1201,6 +1313,560 @@ jobs:
             }
           }
           EOF
+          cat > $D/OAuthKit.java << 'EOF'
+          package com.divyanshu.aura;
+
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import java.io.BufferedReader;
+          import java.io.InputStreamReader;
+          import java.io.OutputStream;
+          import java.net.InetAddress;
+          import java.net.ServerSocket;
+          import java.net.Socket;
+          import java.net.URLDecoder;
+          import org.json.JSONObject;
+
+          public class OAuthKit {
+            private static volatile String RES = "";
+            private static ServerSocket SS;
+
+            public static synchronized String start(Context c) {
+              try {
+                stop();
+                RES = "";
+                final ServerSocket s = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"));
+                SS = s;
+                new Thread(new Runnable() {
+                  public void run() {
+                    try {
+                      s.setSoTimeout(300000);
+                      while (!s.isClosed()) {
+                        Socket k = s.accept();
+                        try {
+                          k.setSoTimeout(5000);
+                          BufferedReader br = new BufferedReader(new InputStreamReader(k.getInputStream(), "UTF-8"));
+                          String line = br.readLine();
+                          String code = "", err = "", state = "";
+                          if (line != null && line.startsWith("GET ")) {
+                            String path = line.split(" ")[1];
+                            int q = path.indexOf('?');
+                            if (q >= 0) {
+                              for (String kv : path.substring(q + 1).split("&")) {
+                                int e = kv.indexOf('=');
+                                if (e < 0) continue;
+                                String key = kv.substring(0, e), val = URLDecoder.decode(kv.substring(e + 1), "UTF-8");
+                                if (key.equals("code")) code = val;
+                                else if (key.equals("error")) err = val;
+                                else if (key.equals("state")) state = val;
+                              }
+                            }
+                          }
+                          boolean done = code.length() > 0 || err.length() > 0;
+                          String body = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='font-family:sans-serif;background:#0b0f17;color:#eaf6ff;text-align:center;padding:60px 20px'><h2>"
+                              + (done ? (err.length() > 0 ? "Jodna nahi ho paya" : "Aura se jud gaya ✅") : "Aura") + "</h2><p>"
+                              + (done ? "Ab Aura app par wapas jao." : "") + "</p></body></html>";
+                          byte[] b = body.getBytes("UTF-8");
+                          OutputStream os = k.getOutputStream();
+                          os.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n").getBytes("UTF-8"));
+                          os.write(b);
+                          os.flush();
+                          if (done) {
+                            JSONObject o = new JSONObject();
+                            o.put("code", code);
+                            o.put("error", err);
+                            o.put("state", state);
+                            RES = o.toString();
+                            k.close();
+                            break;
+                          }
+                        } catch (Throwable t) {
+                        } finally {
+                          try { k.close(); } catch (Throwable t) { }
+                        }
+                      }
+                    } catch (Throwable t) {
+                    } finally {
+                      try { s.close(); } catch (Throwable t) { }
+                    }
+                  }
+                }).start();
+                return String.valueOf(s.getLocalPort());
+              } catch (Throwable t) { return ""; }
+            }
+
+            public static String poll() {
+              String r = RES;
+              if (r.length() > 0) RES = "";
+              return r;
+            }
+
+            public static synchronized void stop() {
+              try { if (SS != null) SS.close(); } catch (Throwable t) { }
+              SS = null;
+            }
+
+            public static void open(Context c, String url) {
+              try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(i);
+              } catch (Throwable t) { }
+            }
+          }
+          EOF
+          cat > $D/FileKit.java << 'EOF'
+          package com.divyanshu.aura;
+
+          import android.content.Context;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import java.io.ByteArrayOutputStream;
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.InputStream;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Comparator;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipInputStream;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          public class FileKit {
+            private static final String[] DOC = new String[] { "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "md", "rtf", "odt", "epub", "json" };
+            private static final String[] DIRS = new String[] { "Download", "Documents", "Telegram", "WhatsApp/Media", "Android/media/com.whatsapp/WhatsApp/Media", "Books" };
+
+            public static boolean perm(Context c) {
+              try {
+                if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+                return c.checkSelfPermission("android.permission.READ_EXTERNAL_STORAGE") == 0;
+              } catch (Throwable t) { return false; }
+            }
+
+            public static void ask(Context c) {
+              try {
+                Intent i = new Intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION", Uri.parse("package:" + c.getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(i);
+              } catch (Throwable t) {
+                try {
+                  Intent i = new Intent("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION");
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  c.startActivity(i);
+                } catch (Throwable t2) { }
+              }
+            }
+
+            private static boolean isDoc(String n) {
+              int d = n.lastIndexOf('.');
+              if (d < 0) return false;
+              String e = n.substring(d + 1).toLowerCase();
+              for (String x : DOC) if (x.equals(e)) return true;
+              return false;
+            }
+
+            private static void walk(File dir, int depth, long since, ArrayList<File> out, int[] seen) {
+              if (depth > 4 || seen[0] > 6000) return;
+              File[] fs = dir.listFiles();
+              if (fs == null) return;
+              for (File f : fs) {
+                seen[0]++;
+                if (seen[0] > 6000) return;
+                String n = f.getName();
+                if (n.startsWith(".")) continue;
+                if (f.isDirectory()) walk(f, depth + 1, since, out, seen);
+                else if (f.lastModified() > since && isDoc(n)) out.add(f);
+              }
+            }
+
+            public static String recent(Context c, int hours, int limit) {
+              JSONArray a = new JSONArray();
+              try {
+                File root = Environment.getExternalStorageDirectory();
+                String rp = root.getCanonicalPath();
+                long since = System.currentTimeMillis() - hours * 3600000L;
+                ArrayList<File> all = new ArrayList<File>();
+                int[] seen = new int[] { 0 };
+                for (String d : DIRS) walk(new File(root, d), 0, since, all, seen);
+                Collections.sort(all, new Comparator<File>() {
+                  public int compare(File x, File y) { return Long.compare(y.lastModified(), x.lastModified()); }
+                });
+                for (int i = 0; i < all.size() && i < limit; i++) {
+                  File f = all.get(i);
+                  JSONObject o = new JSONObject();
+                  o.put("name", f.getName());
+                  o.put("size", f.length());
+                  o.put("ts", f.lastModified());
+                  String p = f.getCanonicalPath();
+                  o.put("path", p.startsWith(rp) ? p.substring(rp.length()) : p);
+                  a.put(o);
+                }
+              } catch (Throwable t) { }
+              return a.toString();
+            }
+
+            private static byte[] readAll(InputStream in, int max) throws Exception {
+              ByteArrayOutputStream bo = new ByteArrayOutputStream();
+              byte[] b = new byte[8192];
+              int n;
+              while ((n = in.read(b)) > 0) {
+                bo.write(b, 0, n);
+                if (bo.size() > max) break;
+              }
+              return bo.toByteArray();
+            }
+
+            public static String read(Context c, String rel, int max) {
+              JSONObject o = new JSONObject();
+              try {
+                File root = Environment.getExternalStorageDirectory();
+                File f = new File(root, rel).getCanonicalFile();
+                if (!f.getPath().startsWith(root.getCanonicalPath() + "/") || !f.isFile()) { o.put("err", "file nahi mili"); return o.toString(); }
+                String n = f.getName().toLowerCase();
+                String ext = n.substring(n.lastIndexOf('.') + 1);
+                if (f.length() > 6000000L) { o.put("err", "file bahut badi hai (6MB se zyada)"); return o.toString(); }
+                if (ext.equals("txt") || ext.equals("md") || ext.equals("csv") || ext.equals("json") || ext.equals("log") || ext.equals("xml") || ext.equals("html")) {
+                  FileInputStream in = new FileInputStream(f);
+                  String s = new String(readAll(in, max * 4), "UTF-8");
+                  in.close();
+                  o.put("kind", "text");
+                  o.put("text", s.length() > max ? s.substring(0, max) : s);
+                } else if (ext.equals("docx")) {
+                  ZipInputStream z = new ZipInputStream(new FileInputStream(f));
+                  ZipEntry e;
+                  String xml = "";
+                  while ((e = z.getNextEntry()) != null) {
+                    if (e.getName().equals("word/document.xml")) { xml = new String(readAll(z, 3000000), "UTF-8"); break; }
+                  }
+                  z.close();
+                  String t = xml.replaceAll("</w:p>", "\n").replaceAll("<w:tab/>", "\t").replaceAll("<[^>]+>", "").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"");
+                  o.put("kind", "text");
+                  o.put("text", t.length() > max ? t.substring(0, max) : t);
+                } else if (ext.equals("pdf") || ext.equals("png") || ext.equals("jpg") || ext.equals("jpeg")) {
+                  if (f.length() > 4000000L) { o.put("err", "file 4MB se badi hai"); return o.toString(); }
+                  FileInputStream in = new FileInputStream(f);
+                  byte[] b = readAll(in, 4200000);
+                  in.close();
+                  o.put("kind", "b64");
+                  o.put("mime", ext.equals("pdf") ? "application/pdf" : ext.equals("png") ? "image/png" : "image/jpeg");
+                  o.put("b64", Base64.encodeToString(b, Base64.NO_WRAP));
+                } else {
+                  o.put("err", "is type ki file abhi padh nahi sakti (" + ext + ")");
+                }
+              } catch (Throwable t) {
+                try { o.put("err", "padh nahi paayi"); } catch (Throwable t2) { }
+              }
+              return o.toString();
+            }
+
+            public static String save(Context c, String name, String b64, String mime) {
+              JSONObject o = new JSONObject();
+              try {
+                byte[] data = Base64.decode(b64, Base64.DEFAULT);
+                String sub = mime.startsWith("video/") ? "Movies/Aura" : mime.startsWith("image/") ? "Pictures/Aura" : "Download/Aura";
+                if (Build.VERSION.SDK_INT >= 29) {
+                  ContentValues v = new ContentValues();
+                  v.put("_display_name", name);
+                  v.put("mime_type", mime);
+                  v.put("relative_path", sub);
+                  Uri base = mime.startsWith("video/") ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : mime.startsWith("image/") ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                  Uri u = c.getContentResolver().insert(base, v);
+                  if (u == null) { o.put("err", "save nahi hua"); return o.toString(); }
+                  java.io.OutputStream os = c.getContentResolver().openOutputStream(u);
+                  os.write(data);
+                  os.close();
+                  o.put("ok", true);
+                  o.put("uri", u.toString());
+                  o.put("where", sub + "/" + name);
+                } else {
+                  File dir = new File(c.getExternalFilesDir(null), "Aura");
+                  dir.mkdirs();
+                  File f = new File(dir, name);
+                  java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+                  fo.write(data);
+                  fo.close();
+                  o.put("ok", true);
+                  o.put("uri", Uri.fromFile(f).toString());
+                  o.put("where", f.getPath());
+                }
+              } catch (Throwable t) {
+                try { o.put("err", "save nahi hua"); } catch (Throwable t2) { }
+              }
+              return o.toString();
+            }
+
+
+            public static String saveBegin(Context c, String name, String mime) {
+              JSONObject o = new JSONObject();
+              try {
+                String sub = mime.startsWith("video/") ? "Movies/Aura" : mime.startsWith("image/") ? "Pictures/Aura" : "Download/Aura";
+                if (Build.VERSION.SDK_INT >= 29) {
+                  ContentValues v = new ContentValues();
+                  v.put("_display_name", name);
+                  v.put("mime_type", mime);
+                  v.put("relative_path", sub);
+                  v.put("is_pending", 1);
+                  Uri base = mime.startsWith("video/") ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : mime.startsWith("image/") ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                  Uri u = c.getContentResolver().insert(base, v);
+                  if (u == null) { o.put("err", "save nahi hua"); return o.toString(); }
+                  o.put("ok", true);
+                  o.put("uri", u.toString());
+                  o.put("where", sub + "/" + name);
+                } else {
+                  File dir = new File(c.getExternalFilesDir(null), "Aura");
+                  dir.mkdirs();
+                  File f = new File(dir, name);
+                  new java.io.FileOutputStream(f).close();
+                  o.put("ok", true);
+                  o.put("uri", Uri.fromFile(f).toString());
+                  o.put("where", f.getPath());
+                }
+              } catch (Throwable t) {
+                try { o.put("err", "save nahi hua"); } catch (Throwable t2) { }
+              }
+              return o.toString();
+            }
+
+            public static String saveAppend(Context c, String uri, String b64) {
+              try {
+                byte[] data = Base64.decode(b64, Base64.DEFAULT);
+                Uri u = Uri.parse(uri);
+                java.io.OutputStream os;
+                if ("file".equals(u.getScheme())) os = new java.io.FileOutputStream(new File(u.getPath()), true);
+                else os = c.getContentResolver().openOutputStream(u, "wa");
+                os.write(data);
+                os.close();
+                return "ok";
+              } catch (Throwable t) {
+                return "err";
+              }
+            }
+
+            public static String saveEnd(Context c, String uri) {
+              try {
+                Uri u = Uri.parse(uri);
+                if (!"file".equals(u.getScheme()) && Build.VERSION.SDK_INT >= 29) {
+                  ContentValues v = new ContentValues();
+                  v.put("is_pending", 0);
+                  c.getContentResolver().update(u, v, null, null);
+                }
+                return "ok";
+              } catch (Throwable t) {
+                return "err";
+              }
+            }
+
+            public static void view(Context c, String uri, String mime, boolean share) {
+              try {
+                Intent i;
+                if (share) {
+                  i = new Intent(Intent.ACTION_SEND);
+                  i.setType(mime);
+                  i.putExtra(Intent.EXTRA_STREAM, Uri.parse(uri));
+                  i = Intent.createChooser(i, "Share");
+                } else {
+                  i = new Intent(Intent.ACTION_VIEW);
+                  i.setDataAndType(Uri.parse(uri), mime);
+                }
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                c.startActivity(i);
+              } catch (Throwable t) { }
+            }
+          }
+          EOF
+          cat > $D/AwScan.java << 'EOF'
+          package com.divyanshu.aura;
+
+          import android.app.KeyguardManager;
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.IntentFilter;
+          import android.content.SharedPreferences;
+          import android.os.Build;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          public class AwScan {
+            private static volatile boolean skip = false;
+            private static volatile boolean busy = false;
+
+            private static SharedPreferences sp(Context c) {
+              return c.getSharedPreferences("aura_aw", Context.MODE_PRIVATE);
+            }
+
+            private static JSONObject cfg(Context c) {
+              try { return new JSONObject(sp(c).getString("cfg", "{}")); } catch (Throwable t) { return new JSONObject(); }
+            }
+
+            public static String config(Context c, String json) {
+              try {
+                JSONObject o = new JSONObject(json);
+                sp(c).edit().putString("cfg", o.toString()).apply();
+                SchedReceiver.cancel(c, "aw_scan");
+                if (o.optBoolean("on", false)) {
+                  long every = Math.max(15, o.optLong("every", 60)) * 60000L;
+                  SchedReceiver.add(c, "aw_scan", System.currentTimeMillis() + every, "awscan", "{}");
+                  sp(c).edit().putBoolean("due", true).apply();
+                } else {
+                  sp(c).edit().putBoolean("due", false).apply();
+                }
+                return "ok";
+              } catch (Throwable t) { return "error"; }
+            }
+
+            // called by SchedReceiver when the interval is over: only marks "due"; the scan itself waits for the next unlock
+            public static void tick(Context c) {
+              try {
+                JSONObject o = cfg(c);
+                if (!o.optBoolean("on", false)) return;
+                sp(c).edit().putBoolean("due", true).apply();
+                long every = Math.max(15, o.optLong("every", 60)) * 60000L;
+                SchedReceiver.add(c, "aw_scan", System.currentTimeMillis() + every, "awscan", "{}");
+              } catch (Throwable t) { }
+            }
+
+            public static void onUnlock(final Context c) {
+              try {
+                JSONObject o = cfg(c);
+                if (!o.optBoolean("on", false) || !sp(c).getBoolean("due", false) || busy || AgentCore.isRunning()) return;
+                busy = true;
+                new Thread(new Runnable() {
+                  public void run() {
+                    try { runScan(c); } catch (Throwable t) { } finally { busy = false; AgentCore.QUIET = false; }
+                  }
+                }).start();
+              } catch (Throwable t) { }
+            }
+
+            private static void note(Context c, String text, boolean withSkip) {
+              try {
+                NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel("aura_aw", "Aura awareness", NotificationManager.IMPORTANCE_LOW));
+                Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, "aura_aw") : new Notification.Builder(c);
+                b.setContentTitle("Aura awareness");
+                b.setContentText(text);
+                b.setSmallIcon(android.R.drawable.ic_menu_search);
+                b.setAutoCancel(true);
+                if (withSkip) {
+                  Intent st = new Intent("aura.AW_SKIP");
+                  st.setPackage(c.getPackageName());
+                  PendingIntent pi = PendingIntent.getBroadcast(c, 7, st, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                  b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Roko", pi);
+                }
+                nm.notify(81, b.build());
+              } catch (Throwable t) { }
+            }
+
+            private static void nap(long ms) {
+              try { Thread.sleep(ms); } catch (Throwable t) { }
+            }
+
+            private static void runScan(Context c) throws Exception {
+              JSONObject o = cfg(c);
+              JSONArray apps = o.optJSONArray("apps");
+              if (apps == null || apps.length() == 0) { sp(c).edit().putBoolean("due", false).apply(); return; }
+              skip = false;
+              BroadcastReceiver rcv = new BroadcastReceiver() {
+                public void onReceive(Context cc, Intent i) { skip = true; }
+              };
+              boolean reg = false;
+              try {
+                IntentFilter f = new IntentFilter("aura.AW_SKIP");
+                if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(rcv, f, 4); else c.registerReceiver(rcv, f);
+                reg = true;
+              } catch (Throwable t) { }
+              note(c, "5 sec mein scan shuru hoga (apps khulenge). Rokna ho to dabao.", true);
+              for (int i = 0; i < 10 && !skip; i++) nap(500);
+              KeyguardManager km = (KeyguardManager) c.getSystemService(Context.KEYGUARD_SERVICE);
+              if (skip || (km != null && km.isKeyguardLocked())) {
+                try { if (reg) c.unregisterReceiver(rcv); } catch (Throwable t) { }
+                try { ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(81); } catch (Throwable t) { }
+                if (skip) sp(c).edit().putBoolean("due", false).apply();
+                return;
+              }
+              AgentCore.QUIET = true;
+              JSONObject raw = new JSONObject();
+              try { raw = new JSONObject(sp(c).getString("raw", "{}")); } catch (Throwable t) { }
+              for (int i = 0; i < apps.length() && i < 5 && !skip; i++) {
+                JSONObject a = apps.getJSONObject(i);
+                String name = a.optString("n");
+                boolean deep = a.optBoolean("deep", false);
+                String goal = "READ-ONLY task. Open the " + name + " app. Do NOT type, send, reply, call, delete or change anything. Use the read action to capture the main screen (chat list / inbox / feed)."
+                    + (deep ? " Then open up to 3 chats or mails that show an unread or new indicator, one at a time, use read in each, and press back after each." : "")
+                    + " Then go home and finish with done.";
+                for (int w = 0; w < 20 && AgentCore.isRunning(); w++) nap(500);
+                String r = AgentCore.start(c, goal);
+                if (r != null) { note(c, "Scan ruka: " + r, false); break; }
+                nap(2500);
+                for (int w = 0; w < 300 && AgentCore.isRunning() && !skip; w++) nap(500);
+                if (skip) { AgentCore.stop(); break; }
+                String t = AgentCore.result();
+                if (t != null && t.length() > 5) {
+                  JSONObject e = new JSONObject();
+                  e.put("ts", System.currentTimeMillis());
+                  e.put("text", t.length() > 6000 ? t.substring(t.length() - 6000) : t);
+                  raw.put(name, e);
+                  sp(c).edit().putString("raw", raw.toString()).apply();
+                }
+              }
+              AgentCore.QUIET = false;
+              try { if (reg) c.unregisterReceiver(rcv); } catch (Throwable t) { }
+              sp(c).edit().putBoolean("due", false).apply();
+              note(c, skip ? "Scan roka gaya." : "Scan poora. Aura kholo to briefing milegi.", false);
+              try {
+                Intent li = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
+                if (li != null && !skip) {
+                  li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                  c.startActivity(li);
+                }
+              } catch (Throwable t) { }
+            }
+
+            public static String raw(Context c, boolean clear) {
+              String r = sp(c).getString("raw", "{}");
+              if (clear) sp(c).edit().putString("raw", "{}").apply();
+              return r;
+            }
+
+            public static String status(Context c) {
+              try {
+                JSONObject o = new JSONObject();
+                o.put("on", cfg(c).optBoolean("on", false));
+                o.put("due", sp(c).getBoolean("due", false));
+                o.put("busy", busy);
+                return o.toString();
+              } catch (Throwable t) { return "{}"; }
+            }
+          }
+          EOF
+          cat > $D/AwUnlockReceiver.java << 'EOF'
+          package com.divyanshu.aura;
+
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+
+          public class AwUnlockReceiver extends BroadcastReceiver {
+            @Override
+            public void onReceive(Context c, Intent i) {
+              try {
+                if (Intent.ACTION_USER_PRESENT.equals(i.getAction())) AwScan.onUnlock(c.getApplicationContext());
+              } catch (Throwable t) { }
+            }
+          }
+          EOF
           cat > $D/SchedReceiver.java << 'EOF'
           package com.divyanshu.aura;
 
@@ -1410,6 +2076,12 @@ jobs:
                   addLog(c, "Nahi hua (" + r + "): " + label);
                   notify(c, "Aura: kaam nahi hua", r);
                 }
+                return;
+              }
+              if ("awscan".equals(kind)) {
+                all.remove(id);
+                saveJobs(c, all);
+                try { Class.forName("com.divyanshu.aura.AwScan").getMethod("tick", Context.class).invoke(null, c); } catch (Throwable t) { }
                 return;
               }
               all.remove(id);
@@ -3125,6 +3797,8 @@ jobs:
             private static final java.util.regex.Pattern BLOCK_RE = java.util.regex.Pattern.compile("\\b(pay|buy|purchase|checkout|place order|order now|transfer|send money|upi|delete|uninstall|erase|factory reset|payment)\\b|भुगतान|डिलीट", java.util.regex.Pattern.CASE_INSENSITIVE);
             private static final java.util.regex.Pattern SEND_RE = java.util.regex.Pattern.compile("^(send|send message|submit|search|go|ask|post|reply|भेजें|खोजें|सर्च)\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
 
+            public static volatile boolean QUIET = false;
+
             public static boolean isRunning() {
               return running;
             }
@@ -3750,6 +4424,7 @@ jobs:
 
             private static void finish(final Context ctx, final String msg) {
               SAYMSG = msg == null ? "" : msg;
+              if (QUIET) return;
               note(ctx, "Aura", msg, false);
               new Handler(Looper.getMainLooper()).post(new Runnable() {
                 public void run() {
@@ -4138,9 +4813,10 @@ jobs:
           </resources>
           EOF
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#<application#<uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><application#' $M
+          sed -i 's#<application#<uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/><application#' $M
           sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.POST_NOTIFICATIONS"/><uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/><uses-permission android:name="android.permission.USE_EXACT_ALARM"/><uses-permission android:name="android.permission.WRITE_SETTINGS"/><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/><uses-permission android:name="android.permission.FLASHLIGHT"/><uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/><uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/><uses-permission android:name="android.permission.VIBRATE"/><uses-permission android:name="android.permission.CAMERA"/><uses-permission android:name="android.permission.SET_ALARM"/><uses-permission android:name="android.permission.SEND_SMS"/><uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent><intent><action android:name="android.speech.RecognitionService"/></intent><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries><application#' $M
           sed -i 's#</application>#<service android:name=".BubbleService" android:exported="false"/><service android:name=".AuraNotifService" android:exported="true" android:label="Aura" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"><intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter></service><receiver android:name=".SchedReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver><!--AURA_X1--><service android:name=".WakeService" android:exported="false" android:foregroundServiceType="microphone"/><!--AURA_X2--><!--AURA_Y1--><service android:name=".SendService" android:exported="true" android:label="Aura Auto-Send" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"><intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter><meta-data android:name="android.accessibilityservice" android:resource="@xml/aura_access"/></service><!--AURA_Y2--></application>#' $M
+          sed -i 's#</application>#<!--AURA_Z1--><receiver android:name=".AwUnlockReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.USER_PRESENT"/></intent-filter></receiver><!--AURA_Z2--></application>#' $M
           sed -i '0,/<\/activity>/s#</activity>#<intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter></activity>#' $M
           python3 -m pip install pillow --break-system-packages -q || python3 -m pip install pillow -q || true
           cat > aura_icon.py << 'PYEOF'
@@ -4234,6 +4910,12 @@ jobs:
           if ./gradlew assembleDebug > gl1.log 2>&1; then
             echo "FULL build: launcher + media + Hey Aura + Auto-Send + Screen-control + HUD stats" > build-info.txt
           else
+            echo "=== FULL fail: retry without v68 extras ==="
+            rm -f $J/AwScan.java $J/AwUnlockReceiver.java $J/FileKit.java $J/OAuthKit.java
+            sed -i 's#<!--AURA_Z1-->.*<!--AURA_Z2-->##' $MM
+            if ./gradlew assembleDebug > gl1b.log 2>&1; then
+              echo "BUILD 1a: sab kuch, bas background awareness + all-files nahi" > build-info.txt
+            else
             echo "=== FULL fail: retry without HUD stats ==="
             rm -f $J/HudNative.java $J/BubbleService.java $J/AgentVision.java $J/AuraNotifService.java $J/SchedReceiver.java
             if ./gradlew assembleDebug > gl2.log 2>&1; then
@@ -4259,11 +4941,12 @@ jobs:
               fi
             fi
           fi
+          fi
       - name: Collect errors
         if: always()
         run: |
           cd android
-          for f in gl1 gl2 gl3 gl4 gl5; do [ -f $f.log ] && { echo "##### $f"; grep -E "error:|Exception|FAILED|What went wrong" -A3 $f.log | head -60; } >> build-errors.txt; done
+          for f in gl1 gl1b gl2 gl3 gl4 gl5; do [ -f $f.log ] && { echo "##### $f"; grep -E "error:|Exception|FAILED|What went wrong" -A3 $f.log | head -60; } >> build-errors.txt; done
           cat build-errors.txt 2>/dev/null | head -150 || true
       - uses: actions/upload-artifact@v4
         with:
